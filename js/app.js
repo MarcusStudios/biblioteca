@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-const APP_VERSION='1.9.1';
+const APP_VERSION='1.9.4';
 let books=[],logs=[],col=null,logsCol=null,photo='',lookupSeq=0,pendingMeta={},openBookId='',editMode=false,lendMode=false,reserveMode=false,delMode=false,modalOrigin='list',lendPrefill='',lastReturned=null,editPhoto='',currentUser='';
 let filt='all';
 const COLORS=['#5a3a22','#3f4f2f','#4a3a2a','#2f4046','#6b4a2a','#46402f','#503a30'];
@@ -115,12 +115,16 @@ async function signInSupabaseWithGoogle(idToken){
     if(!res.ok){
       const msg=(data&&(data.msg||data.error_description||data.error))||('HTTP '+res.status);
       supaLastErr='Autenticação Supabase falhou ('+msg+'). Verifique o provedor Google e "Skip nonce checks".';
+      console.error('[Sync] '+supaLastErr,data);
       return '';
     }
     const saved=saveSupaSession(data);
     if(saved)supaLastErr='';
     return saved?saved.access_token:'';
-  }catch(e){return ''}
+  }catch(e){
+    console.error('[Sync] Erro na autenticação Supabase com Google:',e);
+    return '';
+  }
 }
 async function refreshSupaSession(){
   const cfg=getSupaCfg(),sess=getSupaSession();
@@ -132,11 +136,18 @@ async function refreshSupaSession(){
       headers:{apikey:cfg.key,'Content-Type':'application/json'},
       body:JSON.stringify({refresh_token:sess.refresh_token})
     });
-    if(!res.ok){saveSupaSession(null);return signInSupabaseWithGoogle()}
+    if(!res.ok){
+      console.warn('[Sync] Refresh token Supabase recusado (HTTP '+res.status+'). Tentando reautenticar via Google.');
+      saveSupaSession(null);
+      return signInSupabaseWithGoogle();
+    }
     const txt=await res.text(),data=txt?JSON.parse(txt):null;
     const saved=saveSupaSession(data);
     return saved?saved.access_token:'';
-  }catch(e){return ''}
+  }catch(e){
+    console.error('[Sync] Erro ao renovar sessão do Supabase:',e);
+    return '';
+  }
 }
 async function getValidSupaToken(forceRefresh=false){
   const sess=getSupaSession();
@@ -168,6 +179,7 @@ async function supaReq(path,opts={},retried=false){
     try{const et=res.text?await res.text():'',ej=et?JSON.parse(et):null;det=ej&&(ej.message||ej.error||ej.code)?' ['+(ej.code?ej.code+': ':'')+(ej.message||ej.error)+']':(et?' ['+et.slice(0,120)+']':'')}catch(e){}
     if(!tok&&!supaLastErr)supaLastErr='Sessão de nuvem inativa. Clique em Sair e entre novamente com Google.'+det;
     else if(!supaLastErr)supaLastErr=(res.status===401||res.status===403?'Acesso negado pelo Supabase (HTTP '+res.status+').':'Erro Supabase HTTP '+res.status)+det;
+    console.error('[Sync] Erro na requisição Supabase:',{path,status:res.status,detalhes:det,mensagem:supaLastErr});
     throw new Error('Supabase HTTP '+res.status+det);
   }
   supaLastErr='';
@@ -184,11 +196,11 @@ function createSupaCol(table,baseCol){
   const upsertRemote=(id,doc)=>{
     const ts=+doc.updated_at||Date.now();
     const payload={...doc,id,updated_at:ts};
-    return supaReq(table+'?on_conflict=id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({id,data:payload,updated_at:ts})}).then(()=>markSynced(id)).catch(()=>{});
+    return supaReq(table+'?on_conflict=id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({id,data:payload,updated_at:ts})}).then(()=>markSynced(id)).catch(e=>{console.error('[Sync] Erro ao enviar registro ('+table+'/'+id+'):',e)});
   };
   const deleteRemote=(id)=>{
     if(table==='logs')return Promise.resolve();
-    return supaReq(table+'?id=eq.'+encodeURIComponent(id),{method:'DELETE'}).then(()=>unmarkSynced(id)).catch(()=>{});
+    return supaReq(table+'?id=eq.'+encodeURIComponent(id),{method:'DELETE'}).then(()=>unmarkSynced(id)).catch(e=>{console.error('[Sync] Erro ao remover registro ('+table+'/'+id+'):',e)});
   };
   return {
     orderBy(f,d){
@@ -268,6 +280,7 @@ async function syncNow(silent=false){
     if(!silent)toast('Sincronizado com Supabase ✔');
     if($('p4')&&!$('p4').hidden)renderProfile();
   }catch(e){
+    console.error('[Sync] Falha na sincronização com Supabase:',e,supaLastErr||'');
     if(!silent)toast(supaLastErr||'Erro ao sincronizar com Supabase');
     if($('p4')&&!$('p4').hidden)renderProfile();
   }finally{supaSyncing=false}
@@ -495,7 +508,7 @@ try{
 function setAccent(a){
   applyAccent(a);
   renderProfile();
-  toast('Cor dos textos atualizada ✔');
+  toast('Cor de destaque atualizada ✔');
 }
 function renderProfile(){
   if(!currentUser)return;
