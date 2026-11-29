@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-const APP_VERSION='1.8.2';
+const APP_VERSION='1.9.0';
 let books=[],logs=[],col=null,logsCol=null,photo='',lookupSeq=0,pendingMeta={},openBookId='',editMode=false,lendMode=false,reserveMode=false,delMode=false,modalOrigin='list',lendPrefill='',lastReturned=null,editPhoto='',currentUser='';
 let filt='all';
 const COLORS=['#5a3a22','#3f4f2f','#4a3a2a','#2f4046','#6b4a2a','#46402f','#503a30'];
@@ -1526,4 +1526,44 @@ async function importBackup(inp){
 }
 if(typeof navigator!=='undefined'&&'serviceWorker' in navigator&&typeof location!=='undefined'&&/^https?:/.test(location.protocol)){
   navigator.serviceWorker.register('./sw.js').catch(()=>{});
+}
+function initRevealEffects(){
+  if(typeof document==='undefined')return;
+  const reduced=typeof window!=='undefined'&&window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const sections=document.querySelectorAll('.reveal-section');
+  const tagline=document.querySelector('[data-tagline]');
+  if(tagline){
+    const words=tagline.textContent.trim().split(/\s+/);
+    tagline.innerHTML=words.map(w=>`<span class="reveal-word${reduced?' is-active':''}">${esc(w)}</span>`).join(' ');
+    if(!reduced&&'IntersectionObserver' in window){
+      const wordEls=Array.from(tagline.querySelectorAll('.reveal-word'));
+      const wordObs=new IntersectionObserver(entries=>{
+        entries.forEach(en=>{
+          if(!en.isIntersecting)return;
+          const idx=wordEls.indexOf(en.target);
+          setTimeout(()=>en.target.classList.add('is-active'),Math.max(0,idx)*35);
+          wordObs.unobserve(en.target);
+        });
+      },{threshold:0.2,rootMargin:'0px 0px -8% 0px'});
+      wordEls.forEach(el=>wordObs.observe(el));
+    }else{
+      tagline.querySelectorAll('.reveal-word').forEach(el=>el.classList.add('is-active'));
+    }
+  }
+  if(reduced||!('IntersectionObserver' in window)){
+    sections.forEach(s=>s.classList.add('is-visible'));
+    return;
+  }
+  const secObs=new IntersectionObserver(entries=>{
+    entries.forEach(en=>{
+      if(!en.isIntersecting)return;
+      en.target.classList.add('is-visible');
+      secObs.unobserve(en.target);
+    });
+  },{threshold:0.12});
+  sections.forEach(s=>secObs.observe(s));
+}
+if(typeof document!=='undefined'){
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initRevealEffects);
+  else initRevealEffects();
 }
