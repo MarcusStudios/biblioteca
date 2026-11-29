@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-const APP_VERSION='1.9.4';
+const APP_VERSION='1.9.6';
 let books=[],logs=[],col=null,logsCol=null,photo='',lookupSeq=0,pendingMeta={},openBookId='',editMode=false,lendMode=false,reserveMode=false,delMode=false,modalOrigin='list',lendPrefill='',lastReturned=null,editPhoto='',currentUser='';
 let filt='all';
 const COLORS=['#5a3a22','#3f4f2f','#4a3a2a','#2f4046','#6b4a2a','#46402f','#503a30'];
@@ -360,10 +360,38 @@ function clearGoogleCid(){
   if($('gCidInput'))$('gCidInput').value='';
   initGoogleSignIn();
 }
+function showOfficialGoogleBtn(){
+  const wrap=$('gBtnWrap'),fb=$('gFallbackBtn');
+  const cid=getGoogleCid();
+  const g=typeof window!=='undefined'&&window.google&&window.google.accounts&&window.google.accounts.id;
+  if(!wrap||!cid||!g)return false;
+  try{
+    const btnW=Math.min(360,Math.max(200,(wrap.parentElement&&wrap.parentElement.clientWidth)||320));
+    wrap.hidden=false;
+    wrap.innerHTML='';
+    g.renderButton(wrap,{theme:'filled_black',size:'large',text:'signin_with',shape:'rectangular',width:btnW});
+    lastGsiW=btnW;
+    if(fb)fb.hidden=true;
+    return true;
+  }catch(e){return false}
+}
 function triggerGoogleSetup(){
   const cid=getGoogleCid();
   const g=typeof window!=='undefined'&&window.google&&window.google.accounts&&window.google.accounts.id;
-  if(cid&&g){initGoogleSignIn();try{g.prompt()}catch(e){}return}
+  if(cid&&g){
+    initGoogleSignIn();
+    try{
+      say('loginMsg','');
+      g.prompt(n=>{
+        if(n&&(n.isNotDisplayed()||n.isSkippedMoment())){
+          showOfficialGoogleBtn();
+        }
+      });
+      return;
+    }catch(e){
+      if(showOfficialGoogleBtn())return;
+    }
+  }
   say('loginMsg',cid?'Login com Google indisponível sem conexão.':'Login com Google ainda não habilitado. Entre com seu nome.','warn');
 }
 async function handleGoogleCredential(resp){
@@ -389,7 +417,7 @@ async function handleGoogleCredential(resp){
   }
   addLog('Acesso','Entrou com Google'+(email?' ('+email+')':''));
 }
-let lastGsiW=0,gsiResizeT=0;
+let lastGsiW=0,gsiInitialized=false,gsiResizeT=0;
 function initGoogleSignIn(){
   if(currentUser)return;
   const wrap=$('gBtnWrap'),fb=$('gFallbackBtn'),st=$('gStatus'),blk=$('googleLoginBlock');
@@ -399,17 +427,22 @@ function initGoogleSignIn(){
   const g=typeof window!=='undefined'&&window.google&&window.google.accounts&&window.google.accounts.id;
   if(cid&&g){
     try{
-      const btnW=Math.min(360,Math.max(200,(wrap.parentElement&&wrap.parentElement.clientWidth)||320));
-      if(lastGsiW===btnW&&wrap.childElementCount)return;
-      if(!lastGsiW)g.initialize({client_id:cid,callback:handleGoogleCredential});
+      if(!gsiInitialized){
+        g.initialize({client_id:cid,callback:handleGoogleCredential,use_fedcm_for_prompt:true});
+        gsiInitialized=true;
+      }
+      if(!wrap.hidden&&wrap.childElementCount){
+        showOfficialGoogleBtn();
+        return;
+      }
+      wrap.hidden=true;
       wrap.innerHTML='';
-      g.renderButton(wrap,{theme:'filled_black',size:'large',text:'signin_with',shape:'rectangular',width:btnW});
-      lastGsiW=btnW;
-      fb.hidden=true;
+      fb.hidden=false;
       return;
     }catch(e){}
   }
   lastGsiW=0;
+  wrap.hidden=true;
   wrap.innerHTML='';
   fb.hidden=false;
   if(st)st.hidden=true;

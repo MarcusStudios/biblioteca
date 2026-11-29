@@ -163,7 +163,8 @@ input:focus,select:focus,textarea:focus{
 }
 .login-cta-area{display:flex;flex-direction:column;gap:16px}
 .google-box{display:flex;flex-direction:column;gap:8px;align-items:stretch}
-#gBtnWrap{display:flex;justify-content:center;max-width:100%;overflow:hidden;min-height:44px}
+#gBtnWrap{display:flex;justify-content:center;max-width:100%;overflow:hidden;min-height:44px;color-scheme:light}
+#gBtnWrap iframe{color-scheme:light!important;border-radius:4px;display:block}
 .g-fallback{
   width:100%;min-height:48px;
   display:flex;align-items:center;justify-content:center;gap:12px;
