@@ -1,4 +1,4 @@
-const CACHE_NAME = 'biblioteca-convento-v1.9.6';
+const CACHE_NAME = 'biblioteca-convento-v1.9.7';
 const APP_SHELL = [
   './',
   './index.html',

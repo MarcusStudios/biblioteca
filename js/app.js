@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-const APP_VERSION='1.9.6';
+const APP_VERSION='1.9.7';
 let books=[],logs=[],col=null,logsCol=null,photo='',lookupSeq=0,pendingMeta={},openBookId='',editMode=false,lendMode=false,reserveMode=false,delMode=false,modalOrigin='list',lendPrefill='',lastReturned=null,editPhoto='',currentUser='';
 let filt='all';
 const COLORS=['#5a3a22','#3f4f2f','#4a3a2a','#2f4046','#6b4a2a','#46402f','#503a30'];
@@ -166,9 +166,11 @@ async function supaReq(path,opts={},retried=false){
   const cfg=getSupaCfg();
   if(!cfg)return null;
   const tok=await getValidSupaToken(false);
-  const headers={apikey:cfg.key,'Content-Type':'application/json',...(opts.headers||{})};
-  if(tok)headers.Authorization='Bearer '+tok;
-  else if(cfg.key.startsWith('eyJ'))headers.Authorization='Bearer '+cfg.key;
+  if(!tok){
+    if(!supaLastErr)supaLastErr='Sessão de nuvem inativa. Clique em Sair e entre novamente com Google.';
+    throw new Error(supaLastErr);
+  }
+  const headers={apikey:cfg.key,'Content-Type':'application/json',Authorization:'Bearer '+tok,...(opts.headers||{})};
   const res=await fetch(cfg.url+'/rest/v1/'+path,{...opts,headers});
   if(res.status===401&&!retried){
     const fresh=await getValidSupaToken(true);
@@ -177,9 +179,8 @@ async function supaReq(path,opts={},retried=false){
   if(!res.ok){
     let det='';
     try{const et=res.text?await res.text():'',ej=et?JSON.parse(et):null;det=ej&&(ej.message||ej.error||ej.code)?' ['+(ej.code?ej.code+': ':'')+(ej.message||ej.error)+']':(et?' ['+et.slice(0,120)+']':'')}catch(e){}
-    if(!tok&&!supaLastErr)supaLastErr='Sessão de nuvem inativa. Clique em Sair e entre novamente com Google.'+det;
-    else if(!supaLastErr)supaLastErr=(res.status===401||res.status===403?'Acesso negado pelo Supabase (HTTP '+res.status+').':'Erro Supabase HTTP '+res.status)+det;
-    console.error('[Sync] Erro na requisição Supabase:',{path,status:res.status,detalhes:det,mensagem:supaLastErr});
+    supaLastErr=(res.status===401||res.status===403?'Acesso negado pelo Supabase (HTTP '+res.status+').':'Erro Supabase HTTP '+res.status)+det;
+    console.error('[Sync] Erro na requisição Supabase ('+(opts.method||'GET')+' '+path+' -> HTTP '+res.status+'):'+(det||' sem detalhes'));
     throw new Error('Supabase HTTP '+res.status+det);
   }
   supaLastErr='';
@@ -188,19 +189,20 @@ async function supaReq(path,opts={},retried=false){
 }
 function createSupaCol(table,baseCol){
   let localItems=[];
-  const syncKey='biblioteca_synced_ids_'+table;
+  const syncKey=table==='logs'?'biblioteca_synced_v2_logs':'biblioteca_synced_ids_'+table;
   const getSynced=()=>{try{return new Set(JSON.parse(localStorage.getItem(syncKey)||'[]'))}catch(e){return new Set()}};
   const saveSynced=s=>{try{localStorage.setItem(syncKey,JSON.stringify([...s]))}catch(e){}};
   const markSynced=id=>{const s=getSynced();s.add(id);saveSynced(s)};
   const unmarkSynced=id=>{const s=getSynced();s.delete(id);saveSynced(s)};
   const upsertRemote=(id,doc)=>{
-    const ts=+doc.updated_at||Date.now();
+    const ts=+doc.updated_at||+doc.criado||Date.now();
     const payload={...doc,id,updated_at:ts};
-    return supaReq(table+'?on_conflict=id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({id,data:payload,updated_at:ts})}).then(()=>markSynced(id)).catch(e=>{console.error('[Sync] Erro ao enviar registro ('+table+'/'+id+'):',e)});
+    const prefer=table==='logs'?'resolution=ignore-duplicates,return=minimal':'resolution=merge-duplicates,return=minimal';
+    return supaReq(table+'?on_conflict=id',{method:'POST',headers:{Prefer:prefer},body:JSON.stringify({id,data:payload,updated_at:ts})}).then(()=>{markSynced(id);return true}).catch(e=>{console.error('[Sync] Erro ao enviar registro ('+table+'/'+id+'):',e);return false});
   };
   const deleteRemote=(id)=>{
-    if(table==='logs')return Promise.resolve();
-    return supaReq(table+'?id=eq.'+encodeURIComponent(id),{method:'DELETE'}).then(()=>unmarkSynced(id)).catch(e=>{console.error('[Sync] Erro ao remover registro ('+table+'/'+id+'):',e)});
+    if(table==='logs')return Promise.resolve(true);
+    return supaReq(table+'?id=eq.'+encodeURIComponent(id),{method:'DELETE'}).then(()=>{unmarkSynced(id);return true}).catch(e=>{console.error('[Sync] Erro ao remover registro ('+table+'/'+id+'):',e);return false});
   };
   return {
     orderBy(f,d){
@@ -226,7 +228,7 @@ function createSupaCol(table,baseCol){
           const ts=+patch.updated_at||Date.now();
           await bDoc.update({...patch,updated_at:ts});
           const cur=localItems.find(x=>x.id===id);
-          if(cur)await upsertRemote(id,{...cur,...patch,id,updated_at:ts});
+          if(cur&&table!=='logs')await upsertRemote(id,{...cur,...patch,id,updated_at:ts});
         },
         async delete(){
           unmarkSynced(id);
@@ -241,27 +243,31 @@ function createSupaCol(table,baseCol){
       if(!Array.isArray(rows))return;
       const synced=getSynced();
       const remoteMap=new Map();
+      let minRemoteTs=Infinity;
       for(const r of rows){
         if(!r||!r.id||!r.data)continue;
         const rTs=+r.updated_at||+r.data.updated_at||0;
+        if(rTs<minRemoteTs)minRemoteTs=rTs;
         remoteMap.set(r.id,rTs);
         synced.add(r.id);
         const loc=localItems.find(x=>x&&x.id===r.id);
         const lTs=loc?(+loc.updated_at||+loc.criado||0):-1;
         if(!loc||rTs>=lTs){
           await baseCol.doc(r.id).set({...r.data,id:r.id,updated_at:rTs});
-        }else if(lTs>rTs){
+        }else if(table!=='logs'&&lTs>rTs){
           await upsertRemote(r.id,{...loc,updated_at:lTs});
         }
       }
       for(const loc of [...localItems]){
         if(!loc||!loc.id||remoteMap.has(loc.id))continue;
+        const lTs=+loc.updated_at||+loc.criado||0;
+        if(table==='logs'&&synced.has(loc.id)&&rows.length>=250&&lTs<minRemoteTs)continue;
         if(table!=='logs'&&synced.has(loc.id)){
           synced.delete(loc.id);
           await baseCol.doc(loc.id).delete();
         }else{
-          await upsertRemote(loc.id,loc);
-          synced.add(loc.id);
+          const ok=await upsertRemote(loc.id,loc);
+          if(ok)synced.add(loc.id);
         }
       }
       saveSynced(synced);
@@ -271,8 +277,19 @@ function createSupaCol(table,baseCol){
 async function syncNow(silent=false){
   const cfg=getSupaCfg();
   if(!cfg||supaSyncing)return;
+  if(silent&&!currentUser)return;
   supaSyncing=true;
   try{
+    const tok=await getValidSupaToken(false);
+    if(!tok){
+      if(!supaLastErr)supaLastErr='Sessão de nuvem inativa. Clique em Sair e entre novamente com Google.';
+      if(!silent){
+        console.warn('[Sync] '+supaLastErr);
+        toast(supaLastErr);
+      }
+      if($('p4')&&!$('p4').hidden)renderProfile();
+      return;
+    }
     if(col&&col.pull)await col.pull();
     if(logsCol&&logsCol.pull)await logsCol.pull();
     supaLastSync=Date.now();
@@ -382,11 +399,7 @@ function triggerGoogleSetup(){
     initGoogleSignIn();
     try{
       say('loginMsg','');
-      g.prompt(n=>{
-        if(n&&(n.isNotDisplayed()||n.isSkippedMoment())){
-          showOfficialGoogleBtn();
-        }
-      });
+      g.prompt();
       return;
     }catch(e){
       if(showOfficialGoogleBtn())return;
