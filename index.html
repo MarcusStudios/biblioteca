@@ -19,18 +19,13 @@
 <link rel="icon" type="image/png" sizes="64x64" href="assets/img/icon-64.png">
 <link rel="apple-touch-icon" sizes="192x192" href="assets/img/icon-192.png">
 <script src="https://accounts.google.com/gsi/client" async defer onload="if(typeof initGoogleSignIn==='function')initGoogleSignIn()"></script>
-<link rel="stylesheet" href="css/styles.css?v=1.9.0">
+<link rel="stylesheet" href="css/styles.css?v=1.9.1">
 </head>
 <body>
 <a class="skip-link" href="#mainContent">Pular para o conteúdo</a>
 
 <section id="loginView" class="login-wrap" hidden aria-label="Acesso ao acervo">
   <div class="login-shell">
-    <div class="login-top-pill" aria-label="Aplicativo otimizado para celular">
-      <svg class="ic" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="64" y="24" width="128" height="208" rx="16"/><line x1="64" y1="56" x2="192" y2="56"/><line x1="64" y1="200" x2="192" y2="200"/></svg>
-      <span>Feito para usar no celular</span>
-    </div>
-
     <div class="login-hero-grid">
       <div class="login-card" id="mainContent">
         <header class="login-head">
@@ -63,24 +58,9 @@
               </div>
             </details>
           </div>
-
-          <ul class="proof-strip" aria-label="Recursos móveis">
-            <li class="caption-4">
-              <svg class="ic" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M184 48h32v32M72 208H40v-32M184 208h32v-32M72 48H40v32"/><line x1="80" y1="88" x2="80" y2="168"/><line x1="112" y1="88" x2="112" y2="168"/><line x1="144" y1="88" x2="144" y2="168"/><line x1="176" y1="88" x2="176" y2="168"/></svg>
-              <span>Leitor ISBN na câmera</span>
-            </li>
-            <li class="caption-4">
-              <svg class="ic" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M128 24a104 104 0 1 0 104 104A104 104 0 0 0 128 24Z"/><polyline points="88 136 116 164 172 104"/></svg>
-              <span>Funciona offline</span>
-            </li>
-            <li class="caption-4">
-              <svg class="ic" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="128" cy="128" r="96"/><polyline points="128 72 128 128 176 156"/></svg>
-              <span>Histórico em tempo real</span>
-            </li>
-          </ul>
         </div>
 
-        <p class="caption-4 login-foot">Suas ações no acervo ficam registradas na aba <b>Log</b> · Versão 1.9.0</p>
+        <p class="caption-4 login-foot">Suas ações no acervo ficam registradas na aba <b>Log</b> · Versão 1.9.1</p>
       </div>
 
       <figure class="login-art reveal-section">
@@ -162,7 +142,7 @@
 <h2 id="homeHello">Olá</h2>
 <p class="msg" id="homeDate"></p>
 </div>
-<button type="button" class="chip" id="whatsNewBtn" onclick="openWhatsNew()">Novidades v1.9.0</button>
+<button type="button" class="chip" id="whatsNewBtn" onclick="openWhatsNew()">Novidades v1.9.1</button>
 </div>
 </div>
 <form id="homeSearchForm" class="search home-search" onsubmit="event.preventDefault();goCatalog('all',$('homeQ').value)">
@@ -312,6 +292,13 @@
 <button type="button" class="chip" id="fnStd" onclick="setFontSize('')">Padrão</button>
 <button type="button" class="chip" id="fnLg" onclick="setFontSize('lg')">Grande</button>
 </div>
+<label style="margin-top:12px">Cor dos textos de destaque</label>
+<div class="theme-row">
+<button type="button" class="chip" id="acDefault" onclick="setAccent('')">Verde</button>
+<button type="button" class="chip" id="acBronze" onclick="setAccent('bronze')">Bronze</button>
+<button type="button" class="chip" id="acTerracota" onclick="setAccent('terracota')">Terracota</button>
+<button type="button" class="chip" id="acBorgonha" onclick="setAccent('borgonha')">Borgonha</button>
+</div>
 </div>
 <div class="card" id="supaCard" hidden>
 <h3 style="margin-top:0">Sincronização em nuvem</h3>
@@ -325,7 +312,7 @@
 <div id="profLogs"></div>
 </div>
 </section>
-<footer class="site-foot"><span><b>Biblioteca do Convento</b> · Acervo Comunitário</span><button type="button" class="ver-btn" id="appVersion" onclick="openWhatsNew()" title="Ver novidades desta versão">Versão 1.9.0 · Novidades</button></footer>
+<footer class="site-foot"><span><b>Biblioteca do Convento</b> · Acervo Comunitário</span><button type="button" class="ver-btn" id="appVersion" onclick="openWhatsNew()" title="Ver novidades desta versão">Versão 1.9.1 · Novidades</button></footer>
 </main>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="bookModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="dlgTitle" onclick="if(event.target===this)closeBook()">
@@ -333,7 +320,7 @@
 </div>
 <div id="newsModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="newsTitle" onclick="if(event.target===this)closeWhatsNew()">
 <div class="sheet" id="newsSheet">
-<div class="sheet-hd"><span id="newsTitle">Novidades da Versão 1.9.0</span><button type="button" class="xbtn" onclick="closeWhatsNew()" aria-label="Fechar">✕</button></div>
+<div class="sheet-hd"><span id="newsTitle">Novidades da Versão 1.9.1</span><button type="button" class="xbtn" onclick="closeWhatsNew()" aria-label="Fechar">✕</button></div>
 <h2 style="margin:0 0 4px" class="heading-6">Experiência renovada para dispositivos móveis</h2>
 <p class="msg" style="margin:0 0 12px">Melhorias visuais e de navegação pensadas para o uso diário no celular:</p>
 <div class="news-list">
@@ -349,6 +336,6 @@
 </div>
 
 <script src="config/keys.js?v=1.6.2"></script>
-<script src="js/app.js?v=1.9.0"></script>
+<script src="js/app.js?v=1.9.1"></script>
 </body>
 </html>

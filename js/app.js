@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-const APP_VERSION='1.9.0';
+const APP_VERSION='1.9.1';
 let books=[],logs=[],col=null,logsCol=null,photo='',lookupSeq=0,pendingMeta={},openBookId='',editMode=false,lendMode=false,reserveMode=false,delMode=false,modalOrigin='list',lendPrefill='',lastReturned=null,editPhoto='',currentUser='';
 let filt='all';
 const COLORS=['#5a3a22','#3f4f2f','#4a3a2a','#2f4046','#6b4a2a','#46402f','#503a30'];
@@ -482,6 +482,21 @@ function setFontSize(f){
   renderProfile();
   toast('Tamanho da letra atualizado ✔');
 }
+function applyAccent(a){
+  try{
+    if(a==='bronze'||a==='terracota'||a==='borgonha'){document.documentElement.dataset.accent=a;localStorage.setItem('biblioteca_accent',a)}
+    else{delete document.documentElement.dataset.accent;localStorage.removeItem('biblioteca_accent')}
+  }catch(e){}
+}
+try{
+  const pCor=typeof location!=='undefined'?new URLSearchParams(location.search).get('cor'):'';
+  applyAccent(pCor||localStorage.getItem('biblioteca_accent')||'');
+}catch(e){}
+function setAccent(a){
+  applyAccent(a);
+  renderProfile();
+  toast('Cor dos textos atualizada ✔');
+}
 function renderProfile(){
   if(!currentUser)return;
   const users=getUsers(),u=users[currentUser]||{};
@@ -511,6 +526,11 @@ function renderProfile(){
   let fn='';try{fn=localStorage.getItem('biblioteca_font')||''}catch(e){}
   if($('fnStd'))$('fnStd').classList.toggle('on',!fn);
   if($('fnLg'))$('fnLg').classList.toggle('on',fn==='lg');
+  let ac='';try{ac=localStorage.getItem('biblioteca_accent')||''}catch(e){}
+  if($('acDefault'))$('acDefault').classList.toggle('on',!ac);
+  if($('acBronze'))$('acBronze').classList.toggle('on',ac==='bronze');
+  if($('acTerracota'))$('acTerracota').classList.toggle('on',ac==='terracota');
+  if($('acBorgonha'))$('acBorgonha').classList.toggle('on',ac==='borgonha');
   const sb=getSupaCfg(),sess=getSupaSession();
   if($('supaCard'))$('supaCard').hidden=!sb;
   if($('sbSyncBtn'))$('sbSyncBtn').hidden=!sb;
