@@ -491,8 +491,7 @@ video{width:100%;border-radius:8px;background:#000000;max-height:240px;object-fi
 .kpi.warn b{color:var(--warn)}
 
 .home-acts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:0}
-.home-acts .btn:first-child{grid-column:1/-1}
-@media (min-width:560px){.home-acts{grid-template-columns:repeat(3,1fr)}.home-acts .btn:first-child{grid-column:auto}}
+@media (min-width:560px){.home-acts{grid-template-columns:repeat(4,1fr)}}
 .home-acts .btn{margin-top:0;padding:12px;font-size:0.875rem;line-height:1.25rem}
 .lend-note{
   padding:8px 12px;background:var(--soft);border:1px solid var(--bd);border-radius:8px;
@@ -632,3 +631,14 @@ video{width:100%;border-radius:8px;background:#000000;max-height:240px;object-fi
   .reveal-section{opacity:1!important;transform:none!important}
   .reveal-word{opacity:1!important}
 }
+/* PDF anexado às obras (v1.10.0) */
+.pdf-state{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:0.875rem;line-height:1.25rem}
+.pdf-state .btn{margin:0}
+.pdf-badge{display:inline-block;padding:0 6px;border-radius:4px;background:color-mix(in srgb,var(--ac) 14%,transparent);color:var(--tx-ac);font-size:0.6875rem;line-height:1.125rem;font-weight:700;letter-spacing:0.04em}
+.pdf-box{display:flex;align-items:center;gap:12px;margin:12px 0;padding:12px;background:var(--soft);border:1px solid var(--bd);border-radius:8px;flex-wrap:wrap}
+.pdf-ic{flex:0 0 auto;width:40px;height:48px;display:grid;place-items:center;border-radius:6px;background:var(--ac);color:var(--acx);font-size:0.6875rem;font-weight:700;letter-spacing:0.04em}
+.pdf-info{flex:1 1 140px;min-width:0;display:flex;flex-direction:column;font-size:0.875rem;line-height:1.25rem}
+.pdf-info b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pdf-info span{color:var(--mut);font-size:0.75rem;line-height:1rem}
+.pdf-acts{display:flex;gap:8px}
+.pdf-acts .btn{margin:0}

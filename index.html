@@ -19,7 +19,7 @@
 <link rel="icon" type="image/png" sizes="64x64" href="assets/img/icon-64.png">
 <link rel="apple-touch-icon" sizes="192x192" href="assets/img/icon-192.png">
 <script src="https://accounts.google.com/gsi/client" async defer onload="if(typeof initGoogleSignIn==='function')initGoogleSignIn()"></script>
-<link rel="stylesheet" href="css/styles.css?v=1.9.7">
+<link rel="stylesheet" href="css/styles.css?v=1.10.1">
 </head>
 <body>
 <a class="skip-link" href="#mainContent">Pular para o conteúdo</a>
@@ -60,7 +60,7 @@
           </div>
         </div>
 
-        <p class="caption-4 login-foot">Suas ações no acervo ficam registradas na aba <b>Log</b> · Versão 1.9.7</p>
+        <p class="caption-4 login-foot">Suas ações no acervo ficam registradas na aba <b>Log</b> · Versão 1.10.1</p>
       </div>
 
       <figure class="login-art reveal-section">
@@ -142,7 +142,7 @@
 <h2 id="homeHello">Olá</h2>
 <p class="msg" id="homeDate"></p>
 </div>
-<button type="button" class="chip" id="whatsNewBtn" onclick="openWhatsNew()">Novidades v1.9.7</button>
+<button type="button" class="chip" id="whatsNewBtn" onclick="openWhatsNew()">Novidades v1.10.1</button>
 </div>
 </div>
 <form id="homeSearchForm" class="search home-search" onsubmit="event.preventDefault();goCatalog('all',$('homeQ').value)">
@@ -154,6 +154,7 @@
 <button type="button" class="btn" onclick="startLendFlow()">Emprestar livro</button>
 <button type="button" class="btn alt" onclick="goCatalog('all')">Consultar acervo</button>
 <button type="button" class="btn alt" onclick="tab(1)">Cadastrar livro</button>
+<button type="button" class="btn alt" onclick="startPdfFlow()">Cadastrar PDF</button>
 </div>
 </div>
 <div class="home-cols">
@@ -176,6 +177,7 @@
 <video id="vid" playsinline muted hidden></video>
 <button class="btn" id="scanBtn" onclick="startScan()">Escanear código de barras</button>
 <p class="msg" id="scanMsg">Aponte a câmera para o código de barras na contracapa.</p>
+<button type="button" class="btn alt" id="pickPdfTopBtn" onclick="$('pdfInp').click()">Cadastrar a partir de um PDF</button>
 <label for="isbn">ou digite o ISBN</label>
 <div class="isbnrow"><input id="isbn" autocomplete="off" autocapitalize="characters" placeholder="978... ou ISBN 10" onkeydown="if(event.key==='Enter'){event.preventDefault();lookup(this.value)}"><button class="btn alt" id="lookupBtn" onclick="lookup($('isbn').value)">Buscar</button></div>
 </div>
@@ -203,6 +205,9 @@
 <label for="foto">Foto da capa</label><input id="foto" type="file" accept="image/*" capture="environment" onchange="pickPhoto(this)">
 <img id="prev" alt="Capa" hidden>
 <button class="btn alt" id="readBtn" onclick="readPhoto()" hidden>Ler título e autor da foto</button>
+<label for="pdfInp">Arquivo PDF (opcional)</label>
+<input id="pdfInp" type="file" accept="application/pdf,.pdf" onchange="pickPdf(this)" aria-describedby="pdfMsg">
+<div class="pdf-state"><span class="msg" id="pdfMsg" style="margin:0">Anexe a versão digital da obra (até 50 MB).</span><button type="button" class="btn alt sm" id="pdfRm" onclick="clearPdfPick()" hidden>Remover</button></div>
 <button class="btn" onclick="save()">Salvar livro</button>
 <p class="msg" id="saveMsg"></p>
 </div>
@@ -312,7 +317,7 @@
 <div id="profLogs"></div>
 </div>
 </section>
-<footer class="site-foot"><span><b>Biblioteca do Convento</b> · Acervo Comunitário</span><button type="button" class="ver-btn" id="appVersion" onclick="openWhatsNew()" title="Ver novidades desta versão">Versão 1.9.7 · Novidades</button></footer>
+<footer class="site-foot"><span><b>Biblioteca do Convento</b> · Acervo Comunitário</span><button type="button" class="ver-btn" id="appVersion" onclick="openWhatsNew()" title="Ver novidades desta versão">Versão 1.10.1 · Novidades</button></footer>
 </main>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="bookModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="dlgTitle" onclick="if(event.target===this)closeBook()">
@@ -320,22 +325,19 @@
 </div>
 <div id="newsModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="newsTitle" onclick="if(event.target===this)closeWhatsNew()">
 <div class="sheet" id="newsSheet">
-<div class="sheet-hd"><span id="newsTitle">Novidades da Versão 1.9.7</span><button type="button" class="xbtn" onclick="closeWhatsNew()" aria-label="Fechar">✕</button></div>
-<h2 style="margin:0 0 4px" class="heading-6">Experiência renovada para dispositivos móveis</h2>
-<p class="msg" style="margin:0 0 12px">Melhorias visuais e de navegação pensadas para o uso diário no celular:</p>
+<div class="sheet-hd"><span id="newsTitle">Novidades da Versão 1.10.1</span><button type="button" class="xbtn" onclick="closeWhatsNew()" aria-label="Fechar">✕</button></div>
+<h2 style="margin:0 0 4px" class="heading-6">Cadastro de PDFs no acervo</h2>
+<p class="msg" style="margin:0 0 12px">Agora cada obra pode ter sua versão digital anexada:</p>
 <div class="news-list">
-<div class="news-item"><b>Entrada clara para celular</b><span>Nova página inicial que destaca o uso no smartphone, leitura pela câmera e modo offline logo na primeira tela.</span></div>
-<div class="news-item"><b>Tipografia e espaçamento uniformes</b><span>Fonte Manrope com escala padronizada, botões táteis de 48px no celular e leitura confortável sem itálicos.</span></div>
-<div class="news-item"><b>Ícones vetoriais e modo escuro refinado</b><span>Ícones Phosphor em toda a interface e paleta escura quente pensada para leitura prolongada.</span></div>
-<div class="news-item"><b>Barra de navegação no celular e modo offline</b><span>Barra fixa na parte inferior da tela no celular e funcionamento offline completo do aplicativo instalado.</span></div>
-<div class="news-item"><b>Fluxo rápido de empréstimo</b><span>Atalho Emprestar livro direto na tela inicial, chips de leitores em 1 toque e retorno automático após confirmar.</span></div>
-<div class="news-item"><b>Scanner de código de barras no iPhone e Android</b><span>Leitura de ISBN pela câmera compatível também com o Safari do iOS e iPadOS.</span></div>
+<div class="news-item"><b>Anexe um PDF ao cadastrar ou editar</b><span>Na aba Cadastrar, escolha o arquivo PDF (até 50 MB). Se o título estiver vazio, ele é preenchido pelo nome do arquivo.</span></div>
+<div class="news-item"><b>Abra ou baixe direto da obra</b><span>Nos detalhes do livro, toque em Abrir ou Baixar. O arquivo fica guardado no aparelho para leitura offline.</span></div>
+<div class="news-item"><b>Filtro “Com PDF” e sincronização</b><span>Encontre rapidamente as obras digitais no Acervo. Com a nuvem ativa, os PDFs são enviados com segurança e ficam disponíveis nos demais aparelhos.</span></div>
 </div>
 <div class="acts" style="margin-top:12px"><button type="button" class="btn" onclick="closeWhatsNew()">Entendi</button></div>
 </div>
 </div>
 
 <script src="config/keys.js?v=1.6.2"></script>
-<script src="js/app.js?v=1.9.7"></script>
+<script src="js/app.js?v=1.10.1"></script>
 </body>
 </html>

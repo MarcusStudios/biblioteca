@@ -1,5 +1,6 @@
 const $=id=>document.getElementById(id);
-const APP_VERSION='1.9.7';
+const APP_VERSION='1.10.1';
+let pdfFile=null,editPdf=null;
 let books=[],logs=[],col=null,logsCol=null,photo='',lookupSeq=0,pendingMeta={},openBookId='',editMode=false,lendMode=false,reserveMode=false,delMode=false,modalOrigin='list',lendPrefill='',lastReturned=null,editPhoto='',currentUser='';
 let filt='all';
 const COLORS=['#5a3a22','#3f4f2f','#4a3a2a','#2f4046','#6b4a2a','#46402f','#503a30'];
@@ -28,11 +29,12 @@ function createLocalCol(key){
 let idbPromise=null;
 function openIdb(){
   return idbPromise||(idbPromise=new Promise((res,rej)=>{
-    const req=indexedDB.open('BibliotecaConventoDB',2);
+    const req=indexedDB.open('BibliotecaConventoDB',3);
     req.onupgradeneeded=()=>{
       const db=req.result;
       if(!db.objectStoreNames.contains('livros'))db.createObjectStore('livros',{keyPath:'id'});
       if(!db.objectStoreNames.contains('logs'))db.createObjectStore('logs',{keyPath:'id'});
+      if(!db.objectStoreNames.contains('pdfs'))db.createObjectStore('pdfs',{keyPath:'id'});
     };
     req.onsuccess=()=>res(req.result);
     req.onerror=()=>rej(req.error);
@@ -292,6 +294,7 @@ async function syncNow(silent=false){
     }
     if(col&&col.pull)await col.pull();
     if(logsCol&&logsCol.pull)await logsCol.pull();
+    await syncPendingPdfs();
     supaLastSync=Date.now();
     supaLastErr='';
     if(!silent)toast('Sincronizado com Supabase ✔');
@@ -301,6 +304,131 @@ async function syncNow(silent=false){
     if(!silent)toast(supaLastErr||'Erro ao sincronizar com Supabase');
     if($('p4')&&!$('p4').hidden)renderProfile();
   }finally{supaSyncing=false}
+}
+// ===== PDFs: armazenamento local (IndexedDB) + Supabase Storage (bucket privado "pdfs") =====
+const PDF_MAX=50*1024*1024,PDF_BUCKET='pdfs';
+function fmtBytes(n){n=+n||0;return n>=1048576?(n/1048576).toFixed(1).replace('.',',')+' MB':Math.max(1,Math.round(n/1024))+' KB'}
+function newPdfId(){return 'pdf_'+Date.now()+'_'+Math.random().toString(36).slice(2,8)+'.pdf'}
+function pdfTitleFromName(n){return String(n||'').replace(/\.pdf$/i,'').replace(/[_]+/g,' ').replace(/\s+/g,' ').trim()}
+async function validatePdf(f){
+  if(!f)return 'Selecione um arquivo PDF.';
+  if(!(f.type==='application/pdf'||/\.pdf$/i.test(f.name||'')))return 'O arquivo precisa estar no formato PDF.';
+  if(f.size>PDF_MAX)return 'PDF muito grande ('+fmtBytes(f.size)+'). O limite é 50 MB.';
+  try{const head=await f.slice(0,5).text();if(head&&!head.startsWith('%PDF'))return 'Este arquivo não parece ser um PDF válido.'}catch(e){}
+  return '';
+}
+async function pdfLocal(op,id,blob){
+  if(typeof indexedDB==='undefined')return undefined;
+  const db=await openIdb();
+  return new Promise((res,rej)=>{
+    const t=db.transaction('pdfs',op==='get'?'readonly':'readwrite'),st=t.objectStore('pdfs');
+    const r=op==='get'?st.get(id):op==='put'?st.put({id,blob}):st.delete(id);
+    t.oncomplete=()=>res(r&&r.result);
+    t.onerror=()=>rej(t.error);
+  });
+}
+async function supaStorageReq(method,path,body,headers={},retried=false){
+  const cfg=getSupaCfg();
+  if(!cfg)throw new Error('Supabase não configurado');
+  const tok=await getValidSupaToken(retried);
+  if(!tok)throw new Error('Sessão de nuvem inativa');
+  const res=await fetch(cfg.url+'/storage/v1/'+path,{method,headers:{apikey:cfg.key,Authorization:'Bearer '+tok,...headers},body});
+  if(res.status===401&&!retried)return supaStorageReq(method,path,body,headers,true);
+  if(!res.ok){let t='';try{t=await res.text()}catch(e){}throw new Error('Storage HTTP '+res.status+(t?' ['+t.slice(0,160)+']':''))}
+  return res;
+}
+const uploadPdfRemote=(id,blob)=>supaStorageReq('POST','object/'+PDF_BUCKET+'/'+encodeURIComponent(id),blob,{'Content-Type':'application/pdf','x-upsert':'true','cache-control':'3600'});
+const downloadPdfRemote=id=>supaStorageReq('GET','object/authenticated/'+PDF_BUCKET+'/'+encodeURIComponent(id)).then(r=>r.blob());
+const deletePdfRemote=id=>supaStorageReq('DELETE','object/'+PDF_BUCKET+'/'+encodeURIComponent(id));
+async function storePdf(file){
+  const id=newPdfId(),blob=new Blob([file],{type:'application/pdf'});
+  let local=false,remoto=false;
+  try{await pdfLocal('put',id,blob);local=true}catch(e){console.warn('[PDF] Falha ao guardar PDF localmente:',e)}
+  if(getSupaCfg()){
+    try{await uploadPdfRemote(id,blob);remoto=true}
+    catch(e){console.warn('[PDF] Envio para a nuvem adiado:',e)}
+  }
+  if(!local&&!remoto)throw new Error('Não foi possível armazenar o PDF neste aparelho.');
+  return {id,nome:String(file.name||'documento.pdf'),tamanho:file.size||blob.size,remoto,enviadoEm:Date.now(),enviadoPor:currentUser||''};
+}
+async function removePdfFiles(meta){
+  if(!meta||!meta.id)return;
+  try{await pdfLocal('delete',meta.id)}catch(e){}
+  if(meta.remoto&&getSupaCfg()){try{await deletePdfRemote(meta.id)}catch(e){console.warn('[PDF] Falha ao remover PDF da nuvem:',e)}}
+}
+async function getPdfBlob(meta){
+  if(!meta||!meta.id)return null;
+  try{const rec=await pdfLocal('get',meta.id);if(rec&&rec.blob)return rec.blob}catch(e){}
+  if(!getSupaCfg())return null;
+  const blob=await downloadPdfRemote(meta.id);
+  try{await pdfLocal('put',meta.id,blob)}catch(e){}
+  return blob;
+}
+async function openPdf(id,download=false){
+  const b=books.find(x=>x.id===id);
+  if(!b||!b.pdf){toast('Esta obra não possui PDF');return}
+  const w=!download&&typeof window!=='undefined'&&window.open?window.open('','_blank'):null;
+  toast(download?'Preparando download…':'Abrindo PDF…');
+  let blob=null;
+  try{blob=await getPdfBlob(b.pdf)}catch(e){console.warn('[PDF] Falha ao baixar PDF:',e)}
+  if(!blob){
+    if(w)w.close();
+    toast(b.pdf.remoto?'Não foi possível baixar o PDF. Verifique sua conexão.':'O PDF ainda não foi enviado para a nuvem pelo aparelho que o cadastrou.','','',4200);
+    return;
+  }
+  const url=URL.createObjectURL(new Blob([blob],{type:'application/pdf'}));
+  if(w&&!download){
+    try{w.location.href=url}catch(e){window.open(url,'_blank')}
+  }else{
+    const a=document.createElement('a');a.href=url;a.rel='noopener';
+    if(download)a.download=b.pdf.nome||'documento.pdf';else a.target='_blank';
+    document.body.appendChild(a);a.click();a.remove();
+  }
+  setTimeout(()=>URL.revokeObjectURL(url),120000);
+}
+async function syncPendingPdfs(){
+  if(!getSupaCfg()||!col)return;
+  for(const b of books.filter(x=>x.pdf&&x.pdf.id&&!x.pdf.remoto)){
+    try{
+      const rec=await pdfLocal('get',b.pdf.id);
+      if(!rec||!rec.blob)continue;
+      await uploadPdfRemote(b.pdf.id,rec.blob);
+      await col.doc(b.id).update({pdf:{...b.pdf,remoto:true}});
+    }catch(e){console.warn('[PDF] Envio pendente falhou ('+b.id+'):',e)}
+  }
+}
+async function pickPdf(inp){
+  const f=inp.files&&inp.files[0];
+  if(!f){clearPdfPick();return}
+  const err=await validatePdf(f);
+  if(err){inp.value='';pdfFile=null;say('pdfMsg',err,'warn');return}
+  pdfFile=f;
+  say('pdfMsg','PDF selecionado: '+f.name+' ('+fmtBytes(f.size)+')','ok');
+  if($('pdfRm'))$('pdfRm').hidden=false;
+  if($('titulo')&&!$('titulo').value.trim()){$('titulo').value=pdfTitleFromName(f.name);$('titulo').focus()}
+}
+function clearPdfPick(){
+  pdfFile=null;
+  if($('pdfInp'))$('pdfInp').value='';
+  if($('pdfRm'))$('pdfRm').hidden=true;
+  if($('pdfMsg'))say('pdfMsg','');
+}
+async function pickEditPdf(inp){
+  const f=inp.files&&inp.files[0];if(!f)return;
+  const err=await validatePdf(f);
+  if(err){inp.value='';say('editMsg',err,'warn');return}
+  editPdf={action:'new',file:f};
+  renderEditPdfState();
+}
+function removeEditPdf(){editPdf={action:'remove'};if($('ePdf'))$('ePdf').value='';renderEditPdfState()}
+function renderEditPdfState(){
+  const el=$('ePdfState');if(!el)return;
+  const b=books.find(x=>x.id===openBookId),cur=b&&b.pdf;
+  const act=editPdf&&editPdf.action;
+  if(act==='new')el.innerHTML=`Novo PDF: <b>${esc(editPdf.file.name)}</b> (${fmtBytes(editPdf.file.size)})${cur?' · substituirá o atual':''}`;
+  else if(act==='remove')el.innerHTML=cur?`O PDF <b>${esc(cur.nome)}</b> será removido ao salvar.`:'Nenhum PDF anexado.';
+  else el.innerHTML=cur?`Atual: <b>${esc(cur.nome)}</b> (${fmtBytes(cur.tamanho)})`:'Nenhum PDF anexado.';
+  const rm=$('ePdfRm');if(rm)rm.hidden=!(cur&&act!=='remove')&&act!=='new';
 }
 async function saveSupabaseCfg(){
   const url=($('sbUrlInput')&&$('sbUrlInput').value||'').trim().replace(/\/+$/,'');
@@ -630,6 +758,7 @@ async function saveProfile(){
 function tab(n){[0,1,2,3,4].forEach(i=>{$('p'+i).hidden=i!==n;const b=$('t'+i);b.classList.toggle('on',i===n);if(b.setAttribute)b.setAttribute('aria-selected',String(i===n))});if(n===0)renderHome();if(n===2)render();if(n===3)renderLogs();if(n===4)renderProfile();if(typeof scrollTo==='function')scrollTo(0,0)}
 function goCatalog(f,q){filt=f||'all';if($('q'))$('q').value=q?String(q).trim():'';if($('homeQ'))$('homeQ').value='';tab(2)}
 function startLendFlow(){goCatalog('in','');if($('q'))$('q').focus();toast('Escolha um livro disponível para emprestar')}
+function startPdfFlow(){tab(1);if($('pdfInp'))$('pdfInp').click()}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function say(id,t,c){const m=$(id);m.textContent=t;m.className='msg '+(c||'')}
 function normIsbn(s){return String(s||'').toUpperCase().replace(/[^0-9X]/g,'')}
@@ -1064,13 +1193,21 @@ async function save(){
   const tKey=normTitleKey(titulo),aKey=normTitleKey(autor);
   const exTitle=!exIsbn&&tKey&&books.find(b=>normTitleKey(b.titulo)===tKey&&(!aKey||!normTitleKey(b.autor)||normTitleKey(b.autor)===aKey));
   const ex=exIsbn||exTitle;
+  let pdfMeta=null;
+  if(pdfFile&&!(ex&&ex.pdf)){
+    say('saveMsg','Armazenando PDF…');
+    try{pdfMeta=await storePdf(pdfFile)}
+    catch(e){say('saveMsg',(e&&e.message)||'Não foi possível armazenar o PDF.','warn');return}
+  }
+  const pdfNote=pdfMeta?' · PDF anexado'+(pdfMeta.remoto?'':' (envio à nuvem pendente)'):'';
   try{
-    if(ex){const u={qtd:(ex.qtd||1)+qtd};if(isbn&&!ex.isbn)u.isbn=isbn;if(autor&&!ex.autor)u.autor=autor;if(photo&&!ex.foto)u.foto=photo;if(categoria&&!ex.categoria)u.categoria=categoria;if(sinopse&&!ex.sinopse)u.sinopse=sinopse;if(meta.editora&&!ex.editora)u.editora=meta.editora;if(meta.ano&&!ex.ano)u.ano=meta.ano;if(meta.paginas&&!ex.paginas)u.paginas=meta.paginas;await col.doc(ex.id).update(u);await addLog('Cadastro','Somou '+qtd+' exemplar(es)',ex.titulo)}
-    else{await col.doc(isbn?'isbn'+isbn:'b'+Date.now()).set({isbn,titulo,autor,local:$('local').value.trim(),categoria,sinopse,...meta,qtd,emp:[],reservas:[],foto:photo,criado:Date.now(),criadoPor:currentUser||''});await addLog('Cadastro','Novo livro ('+qtd+' ex.)',titulo)}
-    pendingMeta={};
+    if(ex){const u={qtd:(ex.qtd||1)+qtd};if(isbn&&!ex.isbn)u.isbn=isbn;if(autor&&!ex.autor)u.autor=autor;if(photo&&!ex.foto)u.foto=photo;if(categoria&&!ex.categoria)u.categoria=categoria;if(sinopse&&!ex.sinopse)u.sinopse=sinopse;if(meta.editora&&!ex.editora)u.editora=meta.editora;if(meta.ano&&!ex.ano)u.ano=meta.ano;if(meta.paginas&&!ex.paginas)u.paginas=meta.paginas;if(pdfMeta)u.pdf=pdfMeta;await col.doc(ex.id).update(u);await addLog('Cadastro','Somou '+qtd+' exemplar(es)'+pdfNote,ex.titulo)}
+    else{await col.doc(isbn?'isbn'+isbn:'b'+Date.now()).set({isbn,titulo,autor,local:$('local').value.trim(),categoria,sinopse,...meta,qtd,emp:[],reservas:[],foto:photo,pdf:pdfMeta,criado:Date.now(),criadoPor:currentUser||''});await addLog('Cadastro','Novo livro ('+qtd+' ex.)'+pdfNote,titulo)}
+    const pdfIgnored=!!(pdfFile&&ex&&ex.pdf);
+    pendingMeta={};clearPdfPick();
     ['isbn','titulo','autor','categoria','sinopse','editora','ano','paginas'].forEach(i=>{if($(i))$(i).value=''});$('qtd').value=1;$('foto').value='';photo='';$('prev').hidden=true;$('readBtn').hidden=true;
-    say('saveMsg',ex?'✔ Exemplar somado à obra existente “'+ex.titulo+'”.':'✔ “'+titulo+'” salvo no acervo. Escaneie o próximo livro.','ok');toast(ex?'Exemplar somado ✔':'Livro registrado ✔');window.scrollTo({top:0,behavior:'smooth'});say('scanMsg','Aponte a câmera para o código de barras na contracapa.');if($('titleLookupMsg'))say('titleLookupMsg','');
-  }catch(err){say('saveMsg','Não foi possível salvar ('+(err&&(err.code||err.name)||'erro')+'). Você precisa ter permissão de edição.','warn')}
+    say('saveMsg',(ex?'✔ Exemplar somado à obra existente “'+ex.titulo+'”.':'✔ “'+titulo+'” salvo no acervo. Escaneie o próximo livro.')+(pdfIgnored?' A obra já tinha um PDF; para trocá-lo use Editar.':pdfMeta&&!pdfMeta.remoto&&getSupaCfg()?' O PDF será enviado à nuvem na próxima sincronização.':''),pdfIgnored?'warn':'ok');toast(ex?'Exemplar somado ✔':'Livro registrado ✔');window.scrollTo({top:0,behavior:'smooth'});say('scanMsg','Aponte a câmera para o código de barras na contracapa.');if($('titleLookupMsg'))say('titleLookupMsg','');
+  }catch(err){if(pdfMeta)removePdfFiles(pdfMeta);say('saveMsg','Não foi possível salvar ('+(err&&(err.code||err.name)||'erro')+'). Você precisa ter permissão de edição.','warn')}
 }
 function hue(t){let h=0;for(const c of String(t))h=(h*31+c.charCodeAt(0))>>>0;return COLORS[h%COLORS.length]}
 function toast(t,actLabel='',actOnclick='',ms=2600){
@@ -1118,13 +1255,16 @@ function render(){
   const nResBooks=books.filter(b=>(b.reservas||[]).length>0).length;
   if(nLateBooks)chipDefs.push(['late','Atrasados',nLateBooks]);
   if(nResBooks)chipDefs.push(['res','Reservados',nResBooks]);
-  if((filt==='late'&&!nLateBooks)||(filt==='res'&&!nResBooks))filt='all';
+  const nPdfBooks=books.filter(b=>b.pdf&&b.pdf.id).length;
+  if(nPdfBooks)chipDefs.push(['pdf','Com PDF',nPdfBooks]);
+  if((filt==='late'&&!nLateBooks)||(filt==='res'&&!nResBooks)||(filt==='pdf'&&!nPdfBooks))filt='all';
   $('chips').innerHTML=chipDefs.map(([k,n,c])=>`<button class="chip ${filt===k?'on':''}" onclick="setFilt('${k}')">${n} (${c})</button>`).join('');
   let l=books.filter(b=>{
     if(filt==='in'&&free(b)<=0)return false;
     if(filt==='out'&&!(b.emp||[]).length)return false;
     if(filt==='late'&&!(b.emp||[]).some(p=>loanInfo(p).atraso>0))return false;
     if(filt==='res'&&!(b.reservas||[]).length)return false;
+    if(filt==='pdf'&&!(b.pdf&&b.pdf.id))return false;
     if(cs.value&&(b.categoria||'')!==cs.value)return false;
     if(ls&&ls.value&&(b.local||'')!==ls.value)return false;
     if(!q)return true;
@@ -1138,7 +1278,7 @@ function render(){
   say('count',l.length===nTit?'':l.length+' de '+nTit+' títulos');
   $('list').innerHTML=l.length?l.map(b=>{
     const emp=b.emp||[],resv=b.reservas||[],f=free(b),qt=b.qtd||1;
-    const meta=[b.categoria?`<span class="cat">${esc(b.categoria)}</span>`:'',esc(b.local||'Sem localização'),b.isbn?'ISBN '+esc(b.isbn):''].filter(Boolean).join(' · ');
+    const meta=[b.categoria?`<span class="cat">${esc(b.categoria)}</span>`:'',esc(b.local||'Sem localização'),b.isbn?'ISBN '+esc(b.isbn):'',b.pdf&&b.pdf.id?'<span class="pdf-badge">PDF</span>':''].filter(Boolean).join(' · ');
     return `<article class="bk" tabindex="0" onclick="openBook('${b.id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openBook('${b.id}')}">${bookCover(b)}<div class="info"><h3>${esc(b.titulo)}</h3><div class="by">${esc(b.autor||'Autor não informado')}</div>
     <div class="meta">${meta}</div>
     <span class="tag ${f>0?'in':'out'}">${f} de ${qt} disponível(is)${resv.length?' · '+resv.length+' reserva(s)':''}</span>
@@ -1189,7 +1329,7 @@ function openBook(id){
 }
 function editBook(id,fromDetail=false){
   const b=books.find(x=>x.id===id);if(!b)return;
-  openBookId=id;editMode=true;lendMode=false;reserveMode=false;delMode=false;modalOrigin=fromDetail?'detail':'list';editPhoto=b.foto||'';renderModal(id);$('bookModal').hidden=false;
+  openBookId=id;editMode=true;lendMode=false;reserveMode=false;delMode=false;modalOrigin=fromDetail?'detail':'list';editPhoto=b.foto||'';editPdf=null;renderModal(id);$('bookModal').hidden=false;
   const t=$('eTitulo');if(t)t.focus();
 }
 function clearEditCover(){
@@ -1197,7 +1337,7 @@ function clearEditCover(){
   const rm=$('eRmCov');if(rm)rm.hidden=true;
   const f=$('eFoto');if(f)f.value='';
 }
-function closeBook(){openBookId='';editMode=false;lendMode=false;reserveMode=false;delMode=false;modalOrigin='list';lendPrefill='';editPhoto='';$('bookModal').hidden=true}
+function closeBook(){openBookId='';editMode=false;lendMode=false;reserveMode=false;delMode=false;modalOrigin='list';lendPrefill='';editPhoto='';editPdf=null;$('bookModal').hidden=true}
 function cancelSubModal(id){
   if(modalOrigin==='detail')openBook(id);
   else closeBook();
@@ -1307,9 +1447,13 @@ function renderModal(id){
     <img id="ePrev" src="${esc(editPhoto)}" alt="Capa" ${editPhoto?'':'hidden'} style="width:76px;height:112px;object-fit:contain;background:var(--soft);border:1px solid var(--bd);margin-top:8px;display:block">
     <button type="button" class="btn alt sm danger" id="eRmCov" onclick="clearEditCover()" ${editPhoto?'':'hidden'} style="margin-top:6px">Remover capa</button>
     <label for="eSinopse">Sinopse</label><textarea id="eSinopse" rows="3">${esc(b.sinopse||'')}</textarea>
+    <label for="ePdf">Arquivo PDF</label>
+    <input id="ePdf" type="file" accept="application/pdf,.pdf" onchange="pickEditPdf(this)">
+    <div class="pdf-state"><span class="msg" id="ePdfState" style="margin:0"></span><button type="button" class="btn alt sm danger" id="ePdfRm" onclick="removeEditPdf()" hidden>Remover PDF</button></div>
     <p class="msg warn" id="editMsg"></p>
     <div class="acts"><button type="submit" class="btn sm">Salvar alterações</button><button type="button" class="btn alt sm" onclick="openBook('${b.id}')">Cancelar</button></div>
     </form>`;
+    renderEditPdfState();
     return;
   }
   const info=[
@@ -1327,6 +1471,7 @@ function renderModal(id){
   ${b.categoria?`<div class="meta"><span class="cat">${esc(b.categoria)}</span></div>`:''}
   <span class="tag ${f>0?'in':'out'}">${f>0?'Disponível':'Todos emprestados'}</span></div></div>
   <dl class="kv">${info.map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+  ${b.pdf&&b.pdf.id?`<div class="pdf-box"><div class="pdf-ic" aria-hidden="true">PDF</div><div class="pdf-info"><b>${esc(b.pdf.nome||'documento.pdf')}</b><span>${fmtBytes(b.pdf.tamanho)}${b.pdf.remoto?'':' · envio à nuvem pendente'}</span></div><div class="pdf-acts"><button type="button" class="btn sm" onclick="openPdf('${b.id}')">Abrir</button><button type="button" class="btn alt sm" onclick="openPdf('${b.id}',true)">Baixar</button></div></div>`:''}
   ${b.sinopse?`<div class="syn"><b>Sinopse</b><p>${esc(b.sinopse)}</p></div>`:`<button class="btn alt sm" id="synBtn" onclick="fetchSynopsis('${b.id}')">Buscar sinopse</button>`}
   ${emp.map((n,i)=>`<div class="loan${loanInfo(n).atraso>0?' late':''}"><span>Emprestado para ${loanTagHtml(n)}</span><span class="loan-acts"><button type="button" class="btn alt sm" onclick="renewLoan('${b.id}',${i})">Renovar +15d</button><button type="button" class="btn alt sm" onclick="ret('${b.id}',${i})">Devolvido</button></span></div>`).join('')}
   ${resv.map((r,ri)=>`<div class="loan"><span>Reserva ${ri+1}º: <b>${esc(r.nome)}</b></span><span class="loan-acts">${f>0&&ri===0?`<button type="button" class="btn sm" onclick="lend('${b.id}',true,'${esc(r.nome).replace(/'/g,"&#39;")}')">Emprestar</button>`:''}<button type="button" class="btn alt sm" onclick="cancelReserve('${b.id}',${ri})">Cancelar</button></span></div>`).join('')}
@@ -1384,6 +1529,14 @@ async function saveEdit(id){
     sinopse:$('eSinopse').value.trim(),
     foto:editPhoto
   };
+  const oldPdf=b.pdf&&b.pdf.id?b.pdf:null,pdfAct=editPdf&&editPdf.action;
+  let pdfDiff='';
+  if(pdfAct==='new'){
+    say('editMsg','Armazenando PDF…');
+    try{patch.pdf=await storePdf(editPdf.file)}
+    catch(e){say('editMsg',(e&&e.message)||'Não foi possível armazenar o PDF.','warn');return}
+    pdfDiff=(oldPdf?'PDF substituído: ':'PDF anexado: ')+patch.pdf.nome;
+  }else if(pdfAct==='remove'&&oldPdf){patch.pdf=null;pdfDiff='PDF removido'}
   const labels={titulo:'Título',autor:'Autor',categoria:'Categoria',local:'Localização',isbn:'ISBN',qtd:'Exemplares',editora:'Editora',ano:'Publicação',paginas:'Páginas',sinopse:'Sinopse',foto:'Capa'};
   const diffs=[];
   for(const k of Object.keys(labels)){
@@ -1395,8 +1548,10 @@ async function saveEdit(id){
       else diffs.push(labels[k]+': '+(oldV||'vazio')+' → '+(newV||'vazio'));
     }
   }
-  editMode=false;
+  if(pdfDiff)diffs.push(pdfDiff);
+  editMode=false;editPdf=null;
   await mut(id,()=>col.doc(id).update(patch));
+  if(oldPdf&&'pdf' in patch)removePdfFiles(oldPdf);
   await addLog('Edição',diffs.length?diffs.join('; '):'Cadastro revisado sem alterações',titulo);
   renderModal(id);
   toast('Alterações salvas ✔');
@@ -1546,7 +1701,7 @@ function del(id,fromDetail=false){
 async function confirmDel(id){
   const b=books.find(x=>x.id===id);if(!b)return;
   delMode=false;closeBook();
-  await mut(id,async()=>{await col.doc(id).delete();await addLog('Remoção','Livro removido do acervo',b.titulo||'')});
+  await mut(id,async()=>{await col.doc(id).delete();if(b.pdf)removePdfFiles(b.pdf);await addLog('Remoção','Livro removido do acervo',b.titulo||'')});
   toast('Livro removido ✔');
 }
 function dlFile(name,content,type){
@@ -1591,7 +1746,7 @@ async function importBackup(inp){
         sinopse:String(raw.sinopse||'').trim(),editora:String(raw.editora||'').trim(),
         ano:String(raw.ano||'').trim(),paginas:String(raw.paginas||'').trim(),
         qtd:Math.max(1,+raw.qtd||1),emp:Array.isArray(raw.emp)?raw.emp:[],reservas:Array.isArray(raw.reservas)?raw.reservas:[],
-        foto:String(raw.foto||''),criado:+raw.criado||Date.now(),criadoPor:String(raw.criadoPor||'')
+        foto:String(raw.foto||''),pdf:(raw.pdf&&raw.pdf.id)?raw.pdf:((ex&&ex.pdf)||null),criado:+raw.criado||Date.now(),criadoPor:String(raw.criadoPor||'')
       };
       await col.doc(id).set(doc);
       n++;

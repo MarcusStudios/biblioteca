@@ -251,3 +251,43 @@ create policy "logs_insert_auth"
   for insert
   to authenticated
   with check ((select private.is_authorized_member()));
+
+-- 10. Armazenamento de PDFs das obras (Supabase Storage — bucket privado "pdfs")
+-- Os arquivos ficam privados: somente membros autenticados e autorizados podem
+-- enviar, ler, substituir ou remover PDFs. Limite de 50 MB por arquivo.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('pdfs', 'pdfs', false, 52428800, array['application/pdf'])
+on conflict (id) do update
+  set public = false,
+      file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "pdfs_select_auth" on storage.objects;
+drop policy if exists "pdfs_insert_auth" on storage.objects;
+drop policy if exists "pdfs_update_auth" on storage.objects;
+drop policy if exists "pdfs_delete_auth" on storage.objects;
+
+create policy "pdfs_select_auth"
+  on storage.objects
+  for select
+  to authenticated
+  using (bucket_id = 'pdfs' and (select private.is_authorized_member()));
+
+create policy "pdfs_insert_auth"
+  on storage.objects
+  for insert
+  to authenticated
+  with check (bucket_id = 'pdfs' and (select private.is_authorized_member()));
+
+create policy "pdfs_update_auth"
+  on storage.objects
+  for update
+  to authenticated
+  using (bucket_id = 'pdfs' and (select private.is_authorized_member()))
+  with check (bucket_id = 'pdfs' and (select private.is_authorized_member()));
+
+create policy "pdfs_delete_auth"
+  on storage.objects
+  for delete
+  to authenticated
+  using (bucket_id = 'pdfs' and (select private.is_authorized_member()));
